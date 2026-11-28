@@ -19,8 +19,19 @@ RUN python -m venv "${VIRTUAL_ENV}" \
     && pip install --no-cache-dir "bluepopcorn @ git+https://github.com/Averyy/bluepopcorn.git@${BLUEPOPCORN_REF}"
 
 COPY patches/bluepopcorn-x-api-user.py /tmp/bluepopcorn-x-api-user.py
+COPY patches/bluepopcorn-dup-guard.py /tmp/bluepopcorn-dup-guard.py
 RUN python /tmp/bluepopcorn-x-api-user.py \
-    && rm /tmp/bluepopcorn-x-api-user.py
+    && python /tmp/bluepopcorn-dup-guard.py \
+    && rm /tmp/bluepopcorn-x-api-user.py /tmp/bluepopcorn-dup-guard.py
+
+FROM builder AS test
+
+RUN pip install --no-cache-dir pytest
+
+COPY tests/ /tmp/tests/
+RUN python -m pytest /tmp/tests -q --tb=short \
+    && mkdir -p /opt/bluepopcorn-mcp \
+    && touch /opt/bluepopcorn-mcp/.tests-passed
 
 FROM docker.io/library/python:3.12-slim
 
@@ -35,6 +46,9 @@ RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid 10001 --home-dir /app --create-home --shell /usr/sbin/nologin app
 
 COPY --from=builder /opt/venv /opt/venv
+# The test stage is a build dependency. A failed suite fails the image build.
+COPY --from=test /opt/bluepopcorn-mcp/.tests-passed /tmp/.bluepopcorn-tests-passed
+RUN rm -f /tmp/.bluepopcorn-tests-passed
 
 USER 10001:10001
 WORKDIR /app
